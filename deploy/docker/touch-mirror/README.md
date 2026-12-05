@@ -21,4 +21,4 @@ These ports listen on the local host. The deployment has no login and is intende
 
 ## Sync the fork
 
-Enable GitHub Actions on the fork, and allow GitHub Actions to create pull requests in the repository's Actions settings. **Sync Holtdroid upstream** checks upstream `main` weekly and can also be run manually. It opens a review pull request if new commits are available. Use a merge commit so the fork retains upstream commit ancestry and the next sync picks up only newer changes. Resolve conflicts on a review branch if the workflow stops. Smoke-test the device pair before merging.
+**Sync Holtdroid upstream** checks upstream `main` weekly and can also be run manually. When new commits are available, the workflow prepares a review branch and links to it in the run summary. Open a pull request from that link and use a merge commit so the fork retains upstream commit ancestry. Resolve conflicts on a review branch if the workflow stops. Smoke-test the device pair before merging.
