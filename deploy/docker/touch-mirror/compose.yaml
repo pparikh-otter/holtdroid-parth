@@ -1,0 +1,205 @@
+services:
+  browser:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - api
+    volumes:
+      - ./clipboard-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./clipboard-session.js:/etc/nginx/clipboard-session.js:ro
+    networks:
+      - holtdroid
+
+  mirror:
+    image: python:3.13-alpine
+    command: ["python", "/opt/touch-mirror/touch-mirror.py"]
+    user: "65534:65534"
+    read_only: true
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      HOLTDROID_URL: http://api:8080
+      MIRROR_BIND: 0.0.0.0
+    ports:
+      - "127.0.0.1:8083:8083"
+    volumes:
+      - ./touch-mirror.py:/opt/touch-mirror/touch-mirror.py:ro
+      - ./pair.html:/opt/touch-mirror/pair.html:ro
+    networks:
+      - holtdroid
+
+  api:
+    image: ghcr.io/holtdroid/holtdroid:main
+    command: ["api", "--config", "/etc/holtdroid/config.yaml"]
+    restart: unless-stopped
+    depends_on:
+      - provider-docker
+    configs:
+      - source: api-config
+        target: /etc/holtdroid/config.yaml
+    volumes:
+      - holtdroid-data:/var/lib/holtdroid
+      - holtdroid-cache:/var/cache/holtdroid
+    networks:
+      - holtdroid
+
+  provider-docker:
+    image: ghcr.io/holtdroid/holtdroid:main
+    command: ["provider-docker", "--config", "/etc/holtdroid/config.yaml"]
+    restart: unless-stopped
+    # Access to /var/run/docker.sock requires root (or the host's docker GID).
+    user: "0:0"
+    configs:
+      - source: provider-docker-config
+        target: /etc/holtdroid/config.yaml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - holtdroid-provider-state:/var/lib/holtdroid
+    networks:
+      - holtdroid
+
+configs:
+  api-config:
+    content: |
+      listen: ":8080"
+      internalListen: ":8081"
+      internalURL: http://api:8081
+      auth:
+        mode: none
+      database:
+        type: sqlite
+        path: /var/lib/holtdroid/holtdroid.db
+      storage:
+        type: filesystem
+        filesystem:
+          dir: /var/cache/holtdroid
+      recordings:
+        enabled: true
+        quota: 5GiB
+      appData:
+        enabled: true
+      sources:
+        - name: local
+          type: filesystem
+          filesystem:
+            dir: /var/lib/holtdroid/apks
+      uploads:
+        enabled: true
+      providers:
+        - name: docker
+          url: http://provider-docker:8080
+
+  provider-docker-config:
+    content: |
+      listen: ":8080"
+      network: ${HOLTDROID_NETWORK:-holtdroid-touch-mirror}
+      slots: 2
+      image: ghcr.io/holtdroid/holtdroid-session:main
+      redroid:
+        screens:
+          - {"id": "classic", "label": "Classic 16:9", "like": "Galaxy S5, Nexus 5X, Moto G4", "width": 1080, "height": 1920, "dpi": 480, "radius": 12, "cutout": "none"}
+          - {"id": "hd", "label": "HD+", "like": "Galaxy A05, Redmi 13C", "width": 720, "height": 1600, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "fhd-samsung", "label": "FHD+ 19.5:9", "like": "Galaxy A15, A25, A35", "width": 1080, "height": 2340, "dpi": 420, "radius": 16, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "fhd", "label": "FHD+ 20:9", "like": "Pixel 6a–8a, Moto G54, Realme C67", "width": 1080, "height": 2400, "dpi": 420, "radius": 28, "cutout": "hole", "shape": {"kind": "circle", "top": 11, "width": 24}}
+          - {"id": "fhd-tall", "label": "FHD+ tall", "like": "Infinix Hot 40", "width": 1080, "height": 2460, "dpi": 420, "radius": 20, "cutout": "hole", "shape": {"kind": "circle", "top": 11, "width": 24}}
+          - {"id": "1.5k", "label": "1.5K", "like": "Redmi Note 13 Pro, Poco X6", "width": 1220, "height": 2712, "dpi": 480, "radius": 32, "cutout": "hole", "shape": {"kind": "circle", "top": 11, "width": 24}}
+          - {"id": "compact", "label": "Compact 18:9", "like": "Redmi 6A, Galaxy J4+", "width": 720, "height": 1440, "dpi": 320, "radius": 12, "cutout": "none"}
+          - {"id": "flat", "label": "FHD+ flat", "like": "Under-display camera and slider phones", "width": 1080, "height": 2400, "dpi": 420, "radius": 24, "cutout": "none"}
+          - {"id": "tablet", "label": "Tablet", "like": "Galaxy Tab A9+", "width": 1200, "height": 1920, "dpi": 240, "radius": 12, "cutout": "none"}
+          - {"id": "pixel-3-xl", "brand": "Google", "label": "Pixel 3 XL", "width": 1440, "height": 2960, "dpi": 560, "radius": 32, "cutout": "tall", "shape": {"kind": "notch", "top": 0, "width": 195, "height": 49}}
+          - {"id": "pixel-4a", "brand": "Google", "label": "Pixel 4a", "width": 1080, "height": 2340, "dpi": 440, "radius": 30, "cutout": "corner", "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 10, "width": 18}}
+          - {"id": "pixel-6", "brand": "Google", "label": "Pixel 6", "width": 1080, "height": 2400, "dpi": 420, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-6a", "brand": "Google", "label": "Pixel 6a", "width": 1080, "height": 2400, "dpi": 420, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-7", "brand": "Google", "label": "Pixel 7", "width": 1080, "height": 2400, "dpi": 420, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-7a", "brand": "Google", "label": "Pixel 7a", "width": 1080, "height": 2400, "dpi": 420, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-8", "brand": "Google", "label": "Pixel 8", "width": 1080, "height": 2400, "dpi": 420, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-8a", "brand": "Google", "label": "Pixel 8a", "width": 1080, "height": 2400, "dpi": 420, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 12.5, "width": 25}}
+          - {"id": "pixel-8-pro", "brand": "Google", "label": "Pixel 8 Pro", "width": 1344, "height": 2992, "dpi": 480, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 13, "width": 28}}
+          - {"id": "pixel-9", "brand": "Google", "label": "Pixel 9", "width": 1080, "height": 2424, "dpi": 420, "radius": 44, "cutout": "hole", "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-9a", "brand": "Google", "label": "Pixel 9a", "width": 1080, "height": 2424, "dpi": 420, "radius": 44, "cutout": "hole", "shape": {"kind": "circle", "top": 17, "width": 31.5}}
+          - {"id": "pixel-9-pro-xl", "brand": "Google", "label": "Pixel 9 Pro XL", "width": 1344, "height": 2992, "dpi": 480, "radius": 44, "cutout": "hole", "shape": {"kind": "circle", "top": 16, "width": 30}}
+          - {"id": "galaxy-a05", "brand": "Samsung", "label": "Galaxy A05", "width": 720, "height": 1600, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 52, "height": 28}}
+          - {"id": "galaxy-a05s", "brand": "Samsung", "label": "Galaxy A05s", "width": 1080, "height": 2400, "dpi": 420, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a14", "brand": "Samsung", "label": "Galaxy A14", "width": 1080, "height": 2408, "dpi": 420, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a15", "brand": "Samsung", "label": "Galaxy A15", "width": 1080, "height": 2340, "dpi": 420, "radius": 12, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a25-5g", "brand": "Samsung", "label": "Galaxy A25 5G", "width": 1080, "height": 2340, "dpi": 420, "radius": 12, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a34-5g", "brand": "Samsung", "label": "Galaxy A34 5G", "width": 1080, "height": 2340, "dpi": 420, "radius": 12, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a35-5g", "brand": "Samsung", "label": "Galaxy A35 5G", "width": 1080, "height": 2340, "dpi": 420, "radius": 12, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 48, "height": 24}}
+          - {"id": "galaxy-a54-5g", "brand": "Samsung", "label": "Galaxy A54 5G", "width": 1080, "height": 2340, "dpi": 420, "radius": 24, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "galaxy-a55-5g", "brand": "Samsung", "label": "Galaxy A55 5G", "width": 1080, "height": 2340, "dpi": 420, "radius": 28, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "galaxy-s22", "brand": "Samsung", "label": "Galaxy S22", "width": 1080, "height": 2340, "dpi": 420, "radius": 38, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 22}}
+          - {"id": "galaxy-s23", "brand": "Samsung", "label": "Galaxy S23", "width": 1080, "height": 2340, "dpi": 420, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 22}}
+          - {"id": "galaxy-s24", "brand": "Samsung", "label": "Galaxy S24", "width": 1080, "height": 2340, "dpi": 420, "radius": 38, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 22}}
+          - {"id": "galaxy-s24-ultra", "brand": "Samsung", "label": "Galaxy S24 Ultra", "width": 1440, "height": 3120, "dpi": 560, "radius": 24, "cutout": "hole", "shape": {"kind": "circle", "top": 7, "width": 20}}
+          - {"id": "galaxy-tab-a9", "brand": "Samsung", "label": "Galaxy Tab A9", "width": 800, "height": 1340, "dpi": 213, "radius": 8, "cutout": "none"}
+          - {"id": "galaxy-tab-a9-plus", "brand": "Samsung", "label": "Galaxy Tab A9+", "width": 1200, "height": 1920, "dpi": 240, "radius": 12, "cutout": "none"}
+          - {"id": "redmi-9a", "brand": "Xiaomi", "label": "Redmi 9A", "width": 720, "height": 1600, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 62, "height": 32}}
+          - {"id": "redmi-9c", "brand": "Xiaomi", "label": "Redmi 9C", "width": 720, "height": 1600, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 62, "height": 32}}
+          - {"id": "redmi-12", "brand": "Xiaomi", "label": "Redmi 12", "width": 1080, "height": 2460, "dpi": 420, "radius": 12, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 20}}
+          - {"id": "redmi-13c", "brand": "Xiaomi", "label": "Redmi 13C", "width": 720, "height": 1600, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 56, "height": 28}}
+          - {"id": "redmi-note-12", "brand": "Xiaomi", "label": "Redmi Note 12", "width": 1080, "height": 2400, "dpi": 440, "radius": 30, "cutout": "hole", "shape": {"kind": "circle", "top": 10.5, "width": 20}}
+          - {"id": "redmi-note-13", "brand": "Xiaomi", "label": "Redmi Note 13", "width": 1080, "height": 2400, "dpi": 440, "radius": 30, "cutout": "hole", "shape": {"kind": "circle", "top": 10.5, "width": 20}}
+          - {"id": "redmi-note-13-pro", "brand": "Xiaomi", "label": "Redmi Note 13 Pro", "width": 1220, "height": 2712, "dpi": 480, "radius": 30, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 20}}
+          - {"id": "poco-m6-pro", "brand": "Xiaomi", "label": "Poco M6 Pro", "width": 1080, "height": 2460, "dpi": 420, "radius": 12, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 20}}
+          - {"id": "poco-x6", "brand": "Xiaomi", "label": "Poco X6", "width": 1220, "height": 2712, "dpi": 480, "radius": 30, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 20}}
+          - {"id": "xiaomi-14", "brand": "Xiaomi", "label": "Xiaomi 14", "width": 1200, "height": 2670, "dpi": 480, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 20}}
+          - {"id": "moto-g24", "brand": "Motorola", "label": "Moto G24", "width": 720, "height": 1612, "dpi": 280, "radius": 14, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 22}}
+          - {"id": "moto-g54-5g", "brand": "Motorola", "label": "Moto G54 5G", "width": 1080, "height": 2400, "dpi": 420, "radius": 12, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 26}}
+          - {"id": "moto-g84-5g", "brand": "Motorola", "label": "Moto G84 5G", "width": 1080, "height": 2400, "dpi": 420, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 26}}
+          - {"id": "oneplus-6", "brand": "OnePlus", "label": "OnePlus 6", "width": 1080, "height": 2280, "dpi": 400, "radius": 30, "cutout": "tall", "shape": {"kind": "notch", "top": 0, "width": 146, "height": 32}}
+          - {"id": "oneplus-6t", "brand": "OnePlus", "label": "OnePlus 6T", "width": 1080, "height": 2340, "dpi": 400, "radius": 30, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 42, "height": 22}}
+          - {"id": "oneplus-12", "brand": "OnePlus", "label": "OnePlus 12", "width": 1440, "height": 3168, "dpi": 560, "radius": 44, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 20}}
+          - {"id": "realme-c55", "brand": "Realme", "label": "Realme C55", "width": 1080, "height": 2400, "dpi": 400, "radius": 12, "cutout": "hole", "shape": {"kind": "pill", "top": 8, "width": 56, "height": 22}}
+          - {"id": "realme-c67", "brand": "Realme", "label": "Realme C67", "width": 1080, "height": 2400, "dpi": 400, "radius": 12, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "realme-11", "brand": "Realme", "label": "Realme 11", "width": 1080, "height": 2400, "dpi": 400, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 20}}
+          - {"id": "oppo-a78-5g", "brand": "Oppo", "label": "Oppo A78 5G", "width": 720, "height": 1612, "dpi": 280, "radius": 14, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 22}}
+          - {"id": "vivo-y17s", "brand": "Vivo", "label": "Vivo Y17s", "width": 720, "height": 1612, "dpi": 280, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 44, "height": 24}}
+          - {"id": "vivo-y36", "brand": "Vivo", "label": "Vivo Y36", "width": 1080, "height": 2388, "dpi": 400, "radius": 14, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 44, "height": 24}}
+          - {"id": "honor-x8b", "brand": "Honor", "label": "Honor X8b", "width": 1080, "height": 2412, "dpi": 400, "radius": 36, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "infinix-hot-40", "brand": "Infinix", "label": "Hot 40", "width": 1080, "height": 2460, "dpi": 400, "radius": 14, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "tecno-spark-20", "brand": "Tecno", "label": "Spark 20", "width": 720, "height": 1612, "dpi": 280, "radius": 14, "cutout": "hole", "shape": {"kind": "circle", "top": 8, "width": 24}}
+          - {"id": "nothing-phone-2a", "brand": "Nothing", "label": "Phone (2a)", "width": 1084, "height": 2412, "dpi": 400, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 10, "width": 22}}
+          - {"id": "fairphone-4", "brand": "Fairphone", "label": "Fairphone 4", "width": 1080, "height": 2340, "dpi": 420, "radius": 12, "cutout": "tall", "shape": {"kind": "drop", "top": 0, "width": 141, "height": 31}}
+          - {"id": "fairphone-5", "brand": "Fairphone", "label": "Fairphone 5", "width": 1224, "height": 2700, "dpi": 480, "radius": 45, "cutout": "hole", "shape": {"kind": "circle", "top": 5, "width": 28}}
+          - {"id": "asus-zenfone-10", "brand": "ASUS", "label": "Zenfone 10", "width": 1080, "height": 2400, "dpi": 440, "radius": 40, "cutout": "hole", "shape": {"kind": "circle", "top": 9, "width": 22}}
+          - {"id": "xperia-10-v", "brand": "Sony", "label": "Xperia 10 V", "width": 1080, "height": 2520, "dpi": 480, "radius": 12, "cutout": "none"}
+          - {"id": "lenovo-tab-m10-3rd", "brand": "Lenovo", "label": "Tab M10 (3rd gen)", "width": 1200, "height": 1920, "dpi": 240, "radius": 8, "cutout": "none"}
+          - {"id": "pixel-10", "brand": "Google", "label": "Pixel 10", "width": 1080, "height": 2424, "dpi": 420, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-10a", "brand": "Google", "label": "Pixel 10a", "width": 1080, "height": 2424, "dpi": 420, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-10-pro", "brand": "Google", "label": "Pixel 10 Pro", "width": 1280, "height": 2856, "dpi": 480, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-10-pro-xl", "brand": "Google", "label": "Pixel 10 Pro XL", "width": 1344, "height": 2992, "dpi": 480, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-10-pro-fold-inner", "brand": "Google", "label": "Pixel 10 Pro Fold (inner)", "width": 2076, "height": 2152, "dpi": 370, "radius": 28, "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 13, "width": 24}}
+          - {"id": "pixel-10-pro-fold-cover", "brand": "Google", "label": "Pixel 10 Pro Fold (cover)", "width": 1080, "height": 2364, "dpi": 410, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-11", "brand": "Google", "label": "Pixel 11", "width": 1080, "height": 2424, "dpi": 420, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-11-pro", "brand": "Google", "label": "Pixel 11 Pro", "width": 1280, "height": 2856, "dpi": 480, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-11-pro-xl", "brand": "Google", "label": "Pixel 11 Pro XL", "width": 1344, "height": 2992, "dpi": 480, "radius": 44, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "pixel-11-pro-fold-inner", "brand": "Google", "label": "Pixel 11 Pro Fold (inner)", "width": 2076, "height": 2152, "dpi": 370, "radius": 28, "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 13, "width": 24}}
+          - {"id": "pixel-11-pro-fold-cover", "brand": "Google", "label": "Pixel 11 Pro Fold (cover)", "width": 1080, "height": 2342, "dpi": 400, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "galaxy-z-flip7-inner", "brand": "Samsung", "label": "Galaxy Z Flip7 (inner)", "width": 1080, "height": 2520, "dpi": 400, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "galaxy-z-flip7-cover", "brand": "Samsung", "label": "Galaxy Z Flip7 (cover)", "width": 1048, "height": 948, "dpi": 340, "radius": 28}
+          - {"id": "galaxy-z-fold7-inner", "brand": "Samsung", "label": "Galaxy Z Fold7 (inner)", "width": 1968, "height": 2184, "dpi": 370, "radius": 28, "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 13, "width": 24}}
+          - {"id": "galaxy-z-fold7-cover", "brand": "Samsung", "label": "Galaxy Z Fold7 (cover)", "width": 1080, "height": 2520, "dpi": 420, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "galaxy-z-flip8-inner", "brand": "Samsung", "label": "Galaxy Z Flip8 (inner)", "width": 1080, "height": 2520, "dpi": 400, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "galaxy-z-flip8-cover", "brand": "Samsung", "label": "Galaxy Z Flip8 (cover)", "width": 1048, "height": 948, "dpi": 340, "radius": 28}
+          - {"id": "galaxy-z-fold8-inner", "brand": "Samsung", "label": "Galaxy Z Fold8 (inner)", "width": 2448, "height": 1848, "dpi": 400, "radius": 28, "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 13, "width": 24}}
+          - {"id": "galaxy-z-fold8-cover", "brand": "Samsung", "label": "Galaxy Z Fold8 (cover)", "width": 1248, "height": 1972, "dpi": 430, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+          - {"id": "galaxy-z-fold8-ultra-inner", "brand": "Samsung", "label": "Galaxy Z Fold8 Ultra (inner)", "width": 2256, "height": 2504, "dpi": 420, "radius": 28, "shape": {"kind": "circle", "align": "left", "offset": 30, "top": 13, "width": 24}}
+          - {"id": "galaxy-z-fold8-ultra-cover", "brand": "Samsung", "label": "Galaxy Z Fold8 Ultra (cover)", "width": 1080, "height": 2520, "dpi": 420, "radius": 28, "shape": {"kind": "circle", "top": 17, "width": 30}}
+        images:
+          "16": ghcr.io/holtdroid/holtdroid-redroid:16
+        # Falls back to software rendering automatically if /dev/dri/renderD128 is absent.
+        gpu: /dev/dri/renderD128
+      stateFile: /var/lib/holtdroid/docker-state.json
+
+
+networks:
+  holtdroid:
+    name: ${HOLTDROID_NETWORK:-holtdroid-touch-mirror}
+
+volumes:
+  holtdroid-data:
+  holtdroid-cache:
+  holtdroid-provider-state:

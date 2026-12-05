@@ -48,6 +48,8 @@ Boot Android 11–16 on demand (on Docker Compose, Kubernetes, or real USB phone
 
 ## Quick start
 
+For side-by-side Android QA with one phone following another's taps and swipes, see the [two-device Docker setup](deploy/docker/touch-mirror/README.md).
+
 ### Docker Compose on Linux
 
 Android runs in containers on the host's kernel, so the kernel needs binder. Check it first:

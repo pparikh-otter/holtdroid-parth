@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holtdroid device pair</title>
+<style>
+  body { margin: 0; background: #10141d; color: #f1f5f9; font: 15px system-ui, sans-serif; }
+  header { padding: .75rem 1rem; }
+  h1 { margin: 0 0 .65rem; font-size: 1.25rem; }
+  a { color: #9ed8ff; }
+  select, button { font: inherit; margin: .2rem .5rem .2rem .25rem; }
+  p { margin: .4rem 0 0; }
+  main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  iframe { width: 100%; min-height: 70vh; height: calc(100vh - 9rem); border: 0; }
+  [hidden] { display: none; }
+  @media (max-width: 750px) { main { grid-template-columns: 1fr; } }
+</style>
+<header>
+  <h1>Holtdroid device pair</h1>
+  <a href="http://127.0.0.1:8080" target="_blank" rel="noopener">Open dashboard</a>
+  <form>
+    <label>Control phone <select id="leader" required></select></label>
+    <label>Follower phone <select id="follower" required></select></label>
+    <button type="submit" id="open" disabled>Open pair</button>
+    <button type="button" id="refresh">Refresh phones</button>
+  </form>
+  <p id="status" role="status"></p>
+</header>
+<main hidden>
+  <iframe id="control" title="Control phone" allow="clipboard-read; clipboard-write"></iframe>
+  <iframe id="mirror" title="Follower phone" allow="clipboard-read; clipboard-write"></iframe>
+</main>
+<script>
+  const leader = document.querySelector('#leader');
+  const follower = document.querySelector('#follower');
+  const status = document.querySelector('#status');
+  const open = document.querySelector('#open');
+  const refresh = document.querySelector('#refresh');
+  let phones = [];
+
+  async function loadPhones() {
+    refresh.disabled = true;
+    open.disabled = true;
+    status.textContent = 'Checking ready phones…';
+    try {
+      const response = await fetch('/sessions');
+      if (!response.ok) throw new Error('Could not reach the Holtdroid dashboard.');
+      phones = await response.json();
+      for (const select of [leader, follower]) {
+        const previous = select.value;
+        select.replaceChildren(...phones.map(phone => new Option(
+          phone.label ? phone.label + ' (' + phone.id + ')' : phone.provider + ' / ' + phone.id,
+          phone.id,
+        )));
+        if (phones.some(phone => phone.id === previous)) select.value = previous;
+      }
+      if (phones.length > 1 && leader.value === follower.value) {
+        follower.value = phones.find(phone => phone.id !== leader.value).id;
+      }
+      open.disabled = phones.length < 2;
+      status.textContent = open.disabled
+        ? 'Start two phones in the dashboard, then refresh.'
+        : 'Choose two phones.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      refresh.disabled = false;
+    }
+  }
+
+  function sessionURL(id, host) {
+    const phone = phones.find(item => item.id === id);
+    const path = '/session/' + encodeURIComponent(phone.provider) + '/' + encodeURIComponent(id);
+    return new URL(path, 'http://' + host + ':8080');
+  }
+
+  document.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (leader.value === follower.value) {
+      status.textContent = 'Choose two different phones.';
+      return;
+    }
+    const control = sessionURL(leader.value, '127.0.0.1');
+    control.searchParams.set('mirror-peer', follower.value);
+    document.querySelector('#control').src = control;
+    document.querySelector('#mirror').src = sessionURL(follower.value, 'localhost');
+    document.querySelector('main').hidden = false;
+    status.textContent = 'Turn on Mirror touches in the control phone, then tap or swipe there.';
+  });
+  refresh.addEventListener('click', loadPhones);
+  loadPhones();
+</script>
+</html>
